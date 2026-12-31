@@ -14,7 +14,8 @@ local function mock(name, faction, mage)
     function W.Faction() return faction end
     function W.Now() return time end
     function W.MyPosition() return c.map end
-    function W.Fire() end
+    c.notices = {}
+    function W.Fire(event, b, kind) if event == "TEAM_PORTAL_NOTICE" then c.notices[#c.notices+1] = { phase=b.phase, kind=kind } end end
     function W.Print() end
     function W.Plain(v) return v end
     function W.Num(v) if type(v) == "number" then return v end end
@@ -85,6 +86,9 @@ for _, faction in ipairs({"A", "H"}) do
         team.eats = {state="waiting"}; assert(not T.Request("mage", city)); team.eats = nil
         assert(T.Request("mage", city)); deliver()
         assert(M.Booking().phase == "offered" and T.Booking().phase == "waiting")
+        assert(#mage.notices==1 and mage.notices[1].kind=="request")
+        mage.handlers.TQ("team", "team", "team", {"p2", "request", T.Booking().id, tostring(city), faction, "A123", M.Fare()})
+        assert(#mage.notices==1)
         assert(not T.Request("mage", city))
         local id = T.Booking().id
         team.handlers.TQ("enemy", "enemy", "enemy", {"p2", "accept", id, tostring(city), faction, "A123", M.Fare()})
@@ -92,6 +96,7 @@ for _, faction in ipairs({"A", "H"}) do
         assert(not M.SetFare(1)); assert(M.Accept()); deliver()
         assert(T.Booking().price == M.Booking().price and T.Booking().price == M.Fare())
         assert(T.Booking().phase == "accepted")
+        assert(#team.notices==1 and team.notices[1].kind=="accepted")
         assert(not M.AtInn())
         mage.group, mage.member, mage.resting = 4, true, true
         mage.ready=false; mage.scroll=0; mage.rune=0; assert(not M.AtInn()); mage.rune=1
@@ -103,6 +108,7 @@ for _, faction in ipairs({"A", "H"}) do
         assert(M.Booking().phase == "arrived")
         M.SpellSucceeded("player", nil, M.Cities()[city].spell); deliver()
         assert(T.Booking().phase == "portal" and M.Booking().phase == "portal")
+        assert(#team.notices==2 and team.notices[2].kind=="portal")
         assert(not M.TradeContext("team")); team.map=1411; assert(not T.ConfirmTeam()); team.map=T.Cities()[city].map; assert(T.ConfirmTeam()); deliver()
         if city ~= 1 then
             assert(T.Booking().phase=="paying" and M.Booking().phase=="paying")

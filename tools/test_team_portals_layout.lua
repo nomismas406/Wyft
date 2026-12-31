@@ -62,11 +62,15 @@ function T.Scroll(parent)
     function s:SetContentHeight(h) self.content.height = h end
     return s
 end
-local builder, redraw
-local W = { TeamPortals=P, Theme=T, UI={ AddTab=function(_,fn) builder=fn end } }
+local builder, redraw, notice, toasts, sounds, opened = nil, nil, nil, {}, {}, 0
+local W = { TeamPortals=P, Theme=T, db={}, UI={ AddTab=function(_,fn) builder=fn end } }
+function W.UI.Toast(text,style,click,direct) toasts[#toasts+1]={text=text,style=style,click=click,direct=direct} end
+function W.UI.Toggle() opened=opened+1 end
+function W.UI.SelectTab(name) assert(name=="Portals") end
+function W.Sound(sound) sounds[#sounds+1]=sound end
 function W.Module() return {} end
 function W.OnLogin(fn) fn() end
-function W.Listen(_,fn) redraw=fn end
+function W.Listen(event,fn) if event=="TEAM_PORTALS" then redraw=fn elseif event=="TEAM_PORTAL_NOTICE" then notice=fn end end
 function W.Now() return 100 end
 function W.Money(n) return tostring(n or 0) .. " copper" end
 function W.Safe(_,fn) fn() end
@@ -110,4 +114,18 @@ state.booking.role="team";state.booking.phase="portal";redraw();verify()
 state.booking.phase="paying";redraw();verify()
 state.booking.role="mage";state.booking.paid=2500;redraw();verify()
 state.booking=nil;providerList={};redraw();verify()
-print("Portal button alignment and dynamic layout passed")
+-- Requests get the same clickable, direct toast as driver bookings.
+state.booking={role="mage",phase="offered",city=1,name="Team",id="abc123",price=5000,paid=0,expires=145}
+notice(state.booking,"request")
+assert(#toasts==1 and toasts[1].style=="ask" and toasts[1].direct and toasts[1].text:find("Orgrimmar",1,true))
+assert(#sounds==1 and sounds[1]=="found")
+toasts[1].click();assert(opened==1)
+state.booking.phase="accepted";toasts[1].click();assert(opened==1)
+W.db.driverSounds="off";state.booking.phase="offered";notice(state.booking,"request");assert(#toasts==2 and #sounds==1)
+local resume
+W.UI.WhenMayOpen=function(_,fn) resume=fn end
+notice(state.booking,"request");state.booking=nil;resume();assert(#toasts==2)
+state.booking={role="team",phase="accepted",city=1,name="Mage",id="xyz789",price=5000,paid=0,expires=145}
+notice(state.booking,"accepted");resume();assert(#toasts==3 and toasts[3].style=="found")
+state.booking.phase="portal";notice(state.booking,"portal");resume();assert(#toasts==4 and toasts[4].style=="summon")
+print("Portal button alignment, dynamic layout and booking toasts passed")

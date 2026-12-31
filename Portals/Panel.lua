@@ -212,3 +212,38 @@ function Mod.Open()
 end
 W.OnLogin(function() if P.Available() then UI.AddTab("Portals", build) end end)
 W.Listen("TEAM_PORTALS", draw)
+
+-- Use the ordinary ride toast style and driver sound preference for time-sensitive requests.
+-- A held notification must still refer to the active booking when displayed or clicked.
+local function portalNotice(b, kind)
+    if not b or not UI.Toast then return end
+    local phase = b.phase
+    local function current()
+        return P.Booking() == b and b.phase == phase and W.Now() < b.expires
+    end
+    if not current() then return end
+    local city = P.Cities()[b.city]
+    if not city then return end
+    local name = W.ShowName and W.ShowName(b.name, b.role == "mage" and "rider" or "driver", "as") or b.name
+    local text, style
+    if kind == "request" then
+        text, style = name .. " requested a portal to " .. city.name .. " · " .. W.Money(b.price), "ask"
+        if not (W.db and (W.db.driverSounds == "fares" or W.db.driverSounds == "off")) then
+            if W.Sound then W.Sound("found") end
+            if type(FlashClientIcon) == "function" then pcall(FlashClientIcon) end
+        end
+    elseif kind == "accepted" then
+        text, style = name .. " accepted your portal to " .. city.name .. ".", "found"
+    elseif kind == "portal" then
+        text, style = "Portal to " .. city.name .. " is open!", "summon"
+    else return end
+    local function showNotice()
+        if current() then
+            UI.Toast(text, style, function() if current() then Mod.Open() end end, true)
+        end
+    end
+    if UI.WhenMayOpen then
+        UI.WhenMayOpen("toastnow", showNotice, { key = "team-portal:" .. b.id .. ":" .. phase, max = math.max(0, b.expires - W.Now()) })
+    else showNotice() end
+end
+W.Listen("TEAM_PORTAL_NOTICE", portalNotice)

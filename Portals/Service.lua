@@ -422,6 +422,7 @@ local function heardBooking(addr, name, key, f)
         refreshBeacon(false)
         changed(name .. " requested a team portal to " .. P.Cities()[city].name .. ".")
         W.Print(status .. " Open /wyft portal to respond.")
+        W.Fire("TEAM_PORTAL_NOTICE", booking, "request")
         return
     end
     local b = booking
@@ -434,6 +435,7 @@ local function heardBooking(addr, name, key, f)
         b.phase, b.expires = "accepted", clock() + BOOKING_TTL
         changed(name .. " accepted. Invite the mage to your team and stay at the inn for Liminal Passage.")
         W.Print(status)
+        W.Fire("TEAM_PORTAL_NOTICE", b, "accepted")
     elseif action == "arrived" and b.role == "team" and b.phase == "accepted" then
         b.phase = "arrived"
         changed("Your mage is at the inn. Wait for Portal: " .. P.Cities()[city].name .. ".")
@@ -441,6 +443,7 @@ local function heardBooking(addr, name, key, f)
         b.phase, b.expires = "portal", clock() + PORTAL_TTL
         changed("Portal to " .. P.Cities()[city].name .. " is open. Have the entire team use it, then confirm.")
         W.Print(status)
+        W.Fire("TEAM_PORTAL_NOTICE", b, "portal")
     elseif action == "travelled" and b.role == "mage" and b.phase == "portal" then
         if b.price == 0 then noteCompleted(b); finish("Free team portal completed.")
         else
