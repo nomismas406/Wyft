@@ -3,7 +3,7 @@ local clients, outbox = {}, {}
 local time = 100
 local function mock(name, faction, mage)
     local c = { name = name, faction = faction, mage = mage, group = mage and 0 or 3, resting = not mage,
-        ready = true, rune = 1, leader = not mage, member = false, combat = false, handlers = {} }
+        ready = true, rune = 1, scroll = 1, leader = not mage, member = false, combat = false, handlers = {} }
     local W = { RIDE_ENDED = { done = true, timeout = true }, Eats = {} }
     c.W = W
     local settings = {}
@@ -24,7 +24,7 @@ local function mock(name, faction, mage)
     function W.NewRideId() return name == "team" and "ABCdef" or "FEDcba" end
     function W.RealmClaimTag() return "A123" end
     function W.NetKind(kind, _, fn) c.handlers[kind] = fn end
-    function W.On() end
+    function W.On(name, fn) c.events = c.events or {}; c.events[name] = fn end
     function W.OnLogin() end
     function W.SendChannel(kind, ...) outbox[#outbox+1] = { sender = name, kind = kind, fields = {...} }; return true end
     function W.SendTo(target, kind, ...) if c.sendFailed then return false end; outbox[#outbox+1] = { sender = name, target = target, kind = kind, fields = {...} }; return true end
@@ -39,8 +39,10 @@ local function mock(name, faction, mage)
         UnitIsGroupAssistant = function() return false end,
         IsInRaid = function() return false end,
         IsPlayerSpell = function(spell) return c.onlySpell == nil or spell == c.onlySpell end,
-        GetItemCount = function() return c.rune end,
+        GetItemCount = function(id, bank) assert(bank == false); if id == 17032 then return c.rune end; return c.scroll end,
     }, { __index = _G })
+    env._G = env
+    c.env = env
     local loader = assert(loadfile("Portals/Service.lua"))
     setfenv(loader, env)("Wyft", W)
     clients[name] = c
@@ -70,6 +72,8 @@ for _, faction in ipairs({"A", "H"}) do
         mage.ready = false; assert(not M.SetAdvertising(true)); mage.ready = true
         mage.rune = 0; assert(not M.SetAdvertising(true)); mage.rune = 1
         mage.onlySpell = M.Cities()[city].spell
+        local readiness=M.Readiness(); assert(readiness.cities[city].known==true and readiness.cities[city].ready and readiness.runes==1 and readiness.scrolls==1)
+        assert(readiness.cities[city % 3+1].known==false and not readiness.cities[city % 3+1].ready)
         assert(M.Fare()==5000); assert(not M.SetFare(-1)); assert(M.SetFare(city == 1 and 0 or 12500));
         assert(M.SetAdvertising(true)); assert(E.SetAdvertising(true)); deliver()
         assert(#T.Providers(city) == 1 and T.Providers(city)[1].key == "mage")
@@ -90,6 +94,7 @@ for _, faction in ipairs({"A", "H"}) do
         assert(T.Booking().phase == "accepted")
         assert(not M.AtInn())
         mage.group, mage.member, mage.resting = 4, true, true
+        mage.ready=false; mage.scroll=0; mage.rune=0; assert(not M.AtInn()); mage.rune=1
         assert(M.AtInn()); deliver()
         assert(T.Booking().phase == "arrived" and not T.ConfirmTeam())
         M.SpellSucceeded("player", nil, M.Cities()[city % 3 + 1].spell)
@@ -133,4 +138,16 @@ team,T=mock("team","A",false); mage,M=mock("mage","A",true)
 assert(M.SetAdvertising(true)); deliver(); assert(M.SetFare(7000))
 -- Deliver the buyer's request before the new listing reaches them.
 local listing=table.remove(outbox,1); assert(T.Request("mage",1)); deliver(); assert(not M.Booking() and not T.Booking()); outbox[#outbox+1]=listing; deliver()
+-- Live bag/spell changes immediately update listings; unknown/false never advertises.
+clients,outbox={},{}
+team,T=mock("team","A",false); mage,M=mock("mage","A",true)
+mage.onlySpell=10059; assert(M.SetAdvertising(true)); deliver(); assert(#T.Providers(1)==1 and #T.Providers(2)==0)
+mage.rune=0; mage.events.BAG_UPDATE_DELAYED(); deliver(); assert(#T.Providers(1)==0 and M.Readiness().runes==0)
+mage.rune=nil; mage.events.BAG_UPDATE_DELAYED(); deliver(); assert(#T.Providers(1)==0 and M.Readiness().runes==nil)
+mage.rune=2; mage.events.BAG_UPDATE_DELAYED(); deliver(); assert(#T.Providers(1)==1)
+mage.onlySpell=11416; mage.events.SPELLS_CHANGED(); deliver(); assert(#T.Providers(1)==0 and #T.Providers(2)==1)
+mage.env.IsPlayerSpell=function() return false end; mage.env.IsSpellKnown=function(id) return id==11419 end
+mage.events.SPELLS_CHANGED(); deliver(); assert(#T.Providers(2)==0 and #T.Providers(3)==1)
+mage.env.IsSpellKnown=nil; mage.env.IsPlayerSpell=function() return nil end
+mage.events.SPELLS_CHANGED(); deliver(); assert(#T.Providers(3)==0 and M.Readiness().cities[3].known==nil)
 print("Team portal booking tests passed for all six faction cities, free fares, locked prices, partial payments, tips, cancellation and timeouts")

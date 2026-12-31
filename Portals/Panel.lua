@@ -46,8 +46,27 @@ draw = function()
     local showingError = errorText and W.Now() < errorUntil
     if showingError then message = errorText end
     widgets.status:SetPara(message)
-    widgets.advertise:SetLabel(P.Advertising() and "Stop offering portals" or "Offer team portals")
-    show(widgets.advertise, P.IsMage() and not b)
+    local mage = P.IsMage()
+    local readiness
+    local showReadiness = mage and (not b or (b.role == "mage" and (b.phase == "offered" or b.phase == "accepted" or b.phase == "arrived")))
+    show(widgets.readiness, showReadiness)
+    if showReadiness then
+        readiness = P.Readiness()
+        local function count(value) return value == nil and "unknown" or tostring(value) end
+        local lines = { "Runes of Portals: " .. count(readiness.runes),
+            "Liminal Passage scrolls: " .. count(readiness.scrolls) .. (readiness.scrollReady and " (ready)" or " (not ready)") }
+        for _, city in ipairs(readiness.cities) do
+            local state = city.known == true and ((not b and city.ready) and "Ready to offer" or "Learned")
+                or (city.known == false and "Not learned" or "Spellbook unavailable")
+            lines[#lines + 1] = city.name .. " — " .. state
+        end
+        if b then
+            if not readiness.runes or readiness.runes < 1 then lines[#lines + 1] = "Missing a Rune of Portals for the booked portal." end
+        elseif readiness.reason then lines[#lines + 1] = readiness.reason end
+        widgets.readiness:SetPara(table.concat(lines, "\n"))
+    end
+    widgets.advertise:SetLabel(P.Advertising() and ((readiness and readiness.mask == 0) and "Stop offering (paused)" or "Stop offering portals") or "Offer team portals")
+    show(widgets.advertise, mage and not b)
     show(widgets.fareLabel, P.IsMage() and not b)
     show(widgets.fare, P.IsMage() and not b)
     show(widgets.saveFare, P.IsMage() and not b)
@@ -130,6 +149,7 @@ local function build(frame)
     title:SetPara("Team portals")
     local intro = add(T.Para(content, "sub", "muted", WIDTH))
     intro:SetPara("Gather at an inn, book a mage with Liminal Passage, then take a faction-city portal together.")
+    widgets.readiness = add(T.Para(content, "body", "white", WIDTH))
     widgets.fareLabel = add(T.Para(content, "sub", "muted", WIDTH))
     widgets.fareLabel:SetPara("Portal fare for the entire team (0 = free)")
     widgets.fare = add(T.Field(content, WIDTH, 34, { max = 16,

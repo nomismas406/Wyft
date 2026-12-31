@@ -17,6 +17,7 @@ local advertising, advertisedMask, lastBeacon = false, 0, -120
 local lastRequest, lastAsk, lastReply = -120, -120, -120
 local nextBeaconAttempt, lastAttemptMask, advertisedPrice = 0, 0, nil
 local DEFAULT_FARE, MAX_FARE = 5000, 99999999
+local PORTAL_RUNE, LIMINAL_SCROLL = 17032, 213548
 local PAYMENT_TTL = 600
 local PROTOCOL = "p2"
 local status = "Choose a city and an available mage."
@@ -79,21 +80,33 @@ end
 local function hasCity(mask, city)
     return math.floor(mask / (2 ^ (city - 1))) % 2 == 1
 end
+-- Count only items the Mage is carrying, never items left in their bank.
 local function countItem(id)
-    local fn = C_Item and C_Item.GetItemCount or GetItemCount
-    if type(fn) ~= "function" then return 0 end
-    local ok, count = pcall(fn, id)
-    return ok and W.Num(count) or 0
+    local item = W.Plain(rawget(_G, "C_Item"))
+    local fn = type(item) == "table" and W.Plain(item.GetItemCount) or nil
+    if type(fn) ~= "function" then fn = W.Plain(rawget(_G, "GetItemCount")) end
+    if type(fn) ~= "function" then return nil end
+    local ok, count = pcall(fn, id, false, false)
+    return ok and W.Num(count) or nil
 end
-local function knownMask()
-    local known = IsPlayerSpell or IsSpellKnown
-    if type(known) ~= "function" then return 0 end
-    local mask = 0
-    for i, city in ipairs(P.Cities()) do
-        local ok, yes = pcall(known, city.spell)
-        if ok and W.Plain(yes) == true then mask = mask + 2 ^ (i - 1) end
+
+-- IsPlayerSpell and IsSpellKnown can differ across clients. Only an explicit true
+-- from a spellbook API proves a learned portal; generic spell information does not.
+local function knownPortal(spell)
+    local read = false
+    for _, api in ipairs({ "IsPlayerSpell", "IsSpellKnown" }) do
+        local fn = W.Plain(rawget(_G, api))
+        if type(fn) == "function" then
+            local ok, value = pcall(fn, spell)
+            if ok then
+                local answer = W.Plain(value)
+                if answer == true then return true end
+                if answer == false then read = true end
+            end
+        end
     end
-    return mask
+    if read then return false end
+    return nil
 end
 local function otherJob()
     local ride = W.ride
@@ -106,12 +119,46 @@ local function otherJob()
     end
     return false
 end
-local function readyMask()
-    if not P.IsMage() or W.InCombat() or W.InGroup() or otherJob() then return 0 end
-    if W.Eats.Delivering and W.Eats.Delivering() then return 0 end
-    if not W.Eats.HasScrollReady() or countItem(17032) < 1 then return 0 end
-    if W.Eats.PauseReason and W.Eats.PauseReason() then return 0 end
-    return knownMask()
+-- Readiness is also used by the UI, so the listing and its explanation cannot disagree.
+function P.Readiness()
+    local out = { cities = {}, mask = 0, knownMask = 0, runes = nil, scrolls = nil, scrollReady = false }
+    if not P.IsMage() then return out end
+    out.runes, out.scrolls = countItem(PORTAL_RUNE), countItem(LIMINAL_SCROLL)
+    out.scrollReady = W.Eats.HasScrollReady() == true
+    local spellbookReadable = false
+    for i, city in ipairs(P.Cities()) do
+        local known = knownPortal(city.spell)
+        if known ~= nil then spellbookReadable = true end
+        local entry = { name = city.name, known = known }
+        out.cities[i] = entry
+        if known == true then out.knownMask = out.knownMask + 2 ^ (i - 1) end
+    end
+    if not spellbookReadable then out.reason = "Portal spellbook unavailable; wait for your spells to load."
+    elseif out.knownMask == 0 then out.reason = "Learn at least one faction-city portal spell."
+    elseif out.runes == nil then out.reason = "Rune of Portals count unavailable; check your bags."
+    elseif out.runes < 1 then out.reason = "Buy a Rune of Portals before offering a portal."
+    elseif not out.scrollReady then out.reason = "You need a ready Scroll of Liminal Passage."
+    elseif W.InCombat() then out.reason = "Finish combat first."
+    elseif W.InGroup() then out.reason = "Leave your current group before offering portals."
+    elseif otherJob() or (W.Eats.Delivering and W.Eats.Delivering()) then out.reason = "Finish other bookings and stop food deliveries first."
+    elseif W.Eats.PauseReason and W.Eats.PauseReason() then out.reason = "You are marked away."
+    end
+    if not out.reason then out.mask = out.knownMask end
+    for _, entry in ipairs(out.cities) do
+        entry.ready = entry.known == true and out.reason == nil
+    end
+    return out
+end
+local function readyMask() return P.Readiness().mask end
+
+-- The scroll is consumed or on cooldown after arrival; only the portal spell and
+-- its reagent are required at the inn. Recheck both before marking the Mage ready to cast.
+local function portalRequirements(city)
+    local destination = P.Cities()[city]
+    if not destination or knownPortal(destination.spell) ~= true then return false, "The requested portal spell is not currently confirmed as learned." end
+    local runes = countItem(PORTAL_RUNE)
+    if not runes or runes < 1 then return false, "You need a Rune of Portals in your bags to open this portal." end
+    return true
 end
 local function beacon(mask)
     nextBeaconAttempt, lastAttemptMask = clock() + 15, mask
@@ -140,7 +187,11 @@ function P.SetFare(copper)
     return true
 end
 function P.SetAdvertising(on)
-    if on and (booking or readyMask() == 0) then return false, "To offer portals, leave your group, stop food deliveries, and have a ready Scroll of Liminal Passage, a Rune of Portals, and a learned portal spell." end
+    if on then
+        if booking then return false, "Finish your current portal booking first." end
+        local readiness = P.Readiness()
+        if readiness.mask == 0 then return false, readiness.reason or "Only Mages can offer portals." end
+    end
     advertising = on == true
     refreshBeacon(true)
     changed(advertising and "Available for team portal bookings." or "Portal availability is off.")
@@ -212,7 +263,9 @@ end
 function P.Accept()
     local b = booking
     if not b or b.role ~= "mage" or b.phase ~= "offered" then return false, "No pending request." end
-    if clock() >= b.expires or not hasCity(readyMask(), b.city) then return false, "You are no longer ready to accept this request." end
+    if clock() >= b.expires then return false, "This request has expired." end
+    local readiness = P.Readiness()
+    if not hasCity(readiness.mask, b.city) then return false, readiness.reason or "You no longer know the requested portal spell." end
     if not peerMessage(b.addr, "accept", b.id, b.city, b.price) then return false, "Could not send acceptance. Try again." end
     b.phase, b.expires = "accepted", clock() + BOOKING_TTL
     changed("Accepted. Wait for the team's invitation. Use your Liminal Passage scroll to reach the member at the inn.")
@@ -230,6 +283,8 @@ function P.AtInn()
     if not b or b.role ~= "mage" or b.phase ~= "accepted" or clock() >= b.expires then return false, "No accepted mage booking." end
     if not W.Eats or not W.InGroupWith(b.peer) or not W.Eats.IsResting() then return false, "Join the team and reach their inn first." end
     if W.InCombat() then return false, "Finish combat first." end
+    local ready, reason = portalRequirements(b.city)
+    if not ready then return false, reason end
     if not peerMessage(b.addr, "arrived", b.id, b.city) then return false, "Could not send arrival. Try again." end
     b.phase = "arrived"
     changed("At the inn. Cast Portal: " .. P.Cities()[b.city].name .. " from your spellbook.")
@@ -437,4 +492,11 @@ end
 W.NetKind("TP", { channel = true, whisperToo = true }, heardBeacon)
 W.NetKind("TQ", {}, heardBooking)
 W.On("UNIT_SPELLCAST_SUCCEEDED", P.SpellSucceeded)
+-- React as soon as a rune is used or a new portal is trained. The periodic tick
+-- also catches scroll cooldown completion and other readiness changes.
+local function readinessChanged()
+    if P.IsMage() then refreshBeacon(false); changed() end
+end
+W.On("BAG_UPDATE_DELAYED", readinessChanged)
+W.On("SPELLS_CHANGED", readinessChanged)
 W.OnLogin(function() if P.Available() then W.Every(5, P.Tick) end end)

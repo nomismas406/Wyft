@@ -29,6 +29,7 @@ function P.Status() return state.status end
 function P.Advertising() return false end
 function P.Providers() for _,p in ipairs(providerList) do p.price=5000 end; return providerList end
 function P.Fare() return 5000 end
+function P.Readiness() return {mask=1,runes=2,scrolls=1,scrollReady=true,cities={{name="Orgrimmar",known=true,ready=true},{name="Undercity",known=false,ready=false},{name="Thunder Bluff",known=nil,ready=false}}} end
 function P.Stats() return {earnings=1000,tips=0,teams=1} end
 function P.Due(b) return math.max(0,(b.price or 0)-(b.paid or 0)) end
 function P.Discover() return true end
