@@ -6,10 +6,14 @@ local function mock(name, faction, mage)
         ready = true, rune = 1, leader = not mage, member = false, combat = false, handlers = {} }
     local W = { RIDE_ENDED = { done = true, timeout = true }, Eats = {} }
     c.W = W
+    local settings = {}
+    function W.Char() return settings end
+    function W.Money(n) return tostring(n) .. " copper" end
     function W.Module() return {} end
     function W.Mod() return { claimType = function(tag) return nil, tag == "foreign" end } end
     function W.Faction() return faction end
     function W.Now() return time end
+    function W.MyPosition() return c.map end
     function W.Fire() end
     function W.Print() end
     function W.Plain(v) return v end
@@ -23,7 +27,7 @@ local function mock(name, faction, mage)
     function W.On() end
     function W.OnLogin() end
     function W.SendChannel(kind, ...) outbox[#outbox+1] = { sender = name, kind = kind, fields = {...} }; return true end
-    function W.SendTo(target, kind, ...) outbox[#outbox+1] = { sender = name, target = target, kind = kind, fields = {...} }; return not c.sendFailed end
+    function W.SendTo(target, kind, ...) if c.sendFailed then return false end; outbox[#outbox+1] = { sender = name, target = target, kind = kind, fields = {...} }; return true end
     function W.Eats.IsMage() return mage end
     function W.Eats.HasScrollReady() return c.ready end
     function W.Eats.IsResting() return c.resting end
@@ -66,8 +70,10 @@ for _, faction in ipairs({"A", "H"}) do
         mage.ready = false; assert(not M.SetAdvertising(true)); mage.ready = true
         mage.rune = 0; assert(not M.SetAdvertising(true)); mage.rune = 1
         mage.onlySpell = M.Cities()[city].spell
+        assert(M.Fare()==5000); assert(not M.SetFare(-1)); assert(M.SetFare(city == 1 and 0 or 12500));
         assert(M.SetAdvertising(true)); assert(E.SetAdvertising(true)); deliver()
         assert(#T.Providers(city) == 1 and T.Providers(city)[1].key == "mage")
+        assert(T.Providers(city)[1].price == M.Fare())
         assert(#T.Providers(city % 3 + 1) == 0)
         team.resting = false; assert(not T.Request("mage", city)); team.resting = true
         team.group = 5; assert(not T.Request("mage", city)); team.group = 3
@@ -77,9 +83,10 @@ for _, faction in ipairs({"A", "H"}) do
         assert(M.Booking().phase == "offered" and T.Booking().phase == "waiting")
         assert(not T.Request("mage", city))
         local id = T.Booking().id
-        team.handlers.TQ("enemy", "enemy", "enemy", {"p1", "accept", id, tostring(city), faction, "A123"})
+        team.handlers.TQ("enemy", "enemy", "enemy", {"p2", "accept", id, tostring(city), faction, "A123", M.Fare()})
         assert(T.Booking().phase == "waiting")
-        assert(M.Accept()); deliver()
+        assert(not M.SetFare(1)); assert(M.Accept()); deliver()
+        assert(T.Booking().price == M.Booking().price and T.Booking().price == M.Fare())
         assert(T.Booking().phase == "accepted")
         assert(not M.AtInn())
         mage.group, mage.member, mage.resting = 4, true, true
@@ -91,8 +98,20 @@ for _, faction in ipairs({"A", "H"}) do
         assert(M.Booking().phase == "arrived")
         M.SpellSucceeded("player", nil, M.Cities()[city].spell); deliver()
         assert(T.Booking().phase == "portal" and M.Booking().phase == "portal")
-        assert(T.ConfirmTeam()); deliver()
+        assert(not M.TradeContext("team")); team.map=1411; assert(not T.ConfirmTeam()); team.map=T.Cities()[city].map; assert(T.ConfirmTeam()); deliver()
+        if city ~= 1 then
+            assert(T.Booking().phase=="paying" and M.Booking().phase=="paying")
+            assert(T.Due()==12500 and M.Due()==12500)
+            mage.map=1411; assert(not M.TradeContext("team")); mage.map=M.Cities()[city].map; assert(not M.TradeContext("enemy"))
+            local buyerTrade, mageTrade = T.TradeContext("mage"), M.TradeContext("team")
+            assert(buyerTrade and mageTrade)
+            assert(T.RecordTrade(buyerTrade,5000)); assert(M.RecordTrade(mageTrade,5000)); deliver()
+            assert(T.Due()==7500 and M.Due()==7500)
+            assert(T.RecordTrade(buyerTrade,8500)); assert(M.RecordTrade(mageTrade,8500)); deliver()
+            assert(T.Status():find("tip",1,true) and M.Status():find("tip",1,true))
+        end
         assert(not T.Booking() and not M.Booking())
+        assert(M.Stats().teams==1 and M.Stats().earnings==(city==1 and 0 or 13500) and M.Stats().tips==(city==1 and 0 or 1000))
         assert(#T.Providers(city) == 0)
     end
 end
@@ -108,4 +127,10 @@ assert(T.Request("mage", 1)); deliver()
 time = time + 46
 T.Tick(); M.Tick(); deliver()
 assert(not T.Booking() and not M.Booking())
-print("Team portal booking tests passed for all six faction cities, cancellation, timeout and readiness checks")
+-- A price changed after the buyer saw the listing: reject the stale quote instead of charging more.
+clients,outbox={},{}
+team,T=mock("team","A",false); mage,M=mock("mage","A",true)
+assert(M.SetAdvertising(true)); deliver(); assert(M.SetFare(7000))
+-- Deliver the buyer's request before the new listing reaches them.
+local listing=table.remove(outbox,1); assert(T.Request("mage",1)); deliver(); assert(not M.Booking() and not T.Booking()); outbox[#outbox+1]=listing; deliver()
+print("Team portal booking tests passed for all six faction cities, free fares, locked prices, partial payments, tips, cancellation and timeouts")

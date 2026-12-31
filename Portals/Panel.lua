@@ -48,6 +48,15 @@ draw = function()
     widgets.status:SetPara(message)
     widgets.advertise:SetLabel(P.Advertising() and "Stop offering portals" or "Offer team portals")
     show(widgets.advertise, P.IsMage() and not b)
+    show(widgets.fareLabel, P.IsMage() and not b)
+    show(widgets.fare, P.IsMage() and not b)
+    show(widgets.saveFare, P.IsMage() and not b)
+    show(widgets.earnings, P.IsMage() and not b)
+    if P.IsMage() and not b then
+        widgets.fare:Sync()
+        local totals = P.Stats()
+        widgets.earnings:SetPara("Portal earnings: " .. W.Money(totals.earnings) .. " · Tips: " .. W.Money(totals.tips) .. " · Teams: " .. totals.teams)
+    end
     show(widgets.refresh, not b)
     show(widgets.cityRow, not b and #cities > 0)
     for i, cityButton in ipairs(widgets.cities) do
@@ -66,16 +75,37 @@ draw = function()
         local provider = list[(page - 1) * 3 + i]
         row.key = provider and provider.key or nil
         show(row, provider ~= nil)
-        if provider then row:SetLabel("Book " .. provider.name) end
+        if provider then row:SetLabel("Book " .. provider.name .. " · " .. W.Money(provider.price)) end
     end
     show(widgets.pageRow, not b and maxPage > 1)
     show(widgets.previous, page > 1)
     show(widgets.next, page < maxPage)
     show(widgets.empty, not b and not showingError and #list == 0)
+    show(widgets.quote, b ~= nil)
+    if b then widgets.quote:SetPara("Team fare: " .. W.Money(b.price) .. " · Pay after arrival") end
     show(widgets.accept, b and b.role == "mage" and b.phase == "offered")
     show(widgets.arrival, b and b.role == "mage" and b.phase == "accepted")
     show(widgets.complete, b and b.role == "team" and b.phase == "portal")
-    show(widgets.cancel, b ~= nil)
+    local paying = b and b.phase == "paying"
+    show(widgets.payment, paying)
+    show(widgets.trade, paying and P.Due(b) > 0 and not b.settled)
+    show(widgets.tip, paying and b.role == "team" and P.Due(b) > 0)
+    show(widgets.markPaid, paying and b.role == "mage" and not b.settled)
+    show(widgets.cancel, b ~= nil and not b.settled)
+    if paying then
+        local due = P.Due(b)
+        local paid = math.max(b.paid or 0, b.localPaid or 0)
+        local detail = "Paid: " .. W.Money(paid) .. " · Fare remaining: " .. W.Money(due)
+        if b.role == "team" then
+            local pct = UI.TipPct and UI.TipPct() or 0
+            local tip = UI.TipFor and UI.TipFor(b.price, pct) or 0
+            widgets.tip:SetLabel("Tip: " .. pct .. "% (change)")
+            detail = detail .. "\nType " .. W.Money(math.max(0, b.price + tip - paid)) .. " into the trade with " .. b.name .. "."
+        else
+            detail = detail .. "\nTrade with " .. b.name .. " at the destination. Confirm when the gold is correct."
+        end
+        widgets.payment:SetPara(detail)
+    end
     show(widgets.invite, b and b.role == "team" and b.phase == "accepted")
     if b and b.role == "team" and b.phase == "accepted" then
         widgets.invite:SetPara("Invite manually: /invite " .. b.addr .. "\nStay at the inn until the mage arrives.")
@@ -100,7 +130,14 @@ local function build(frame)
     title:SetPara("Team portals")
     local intro = add(T.Para(content, "sub", "muted", WIDTH))
     intro:SetPara("Gather at an inn, book a mage with Liminal Passage, then take a faction-city portal together.")
+    widgets.fareLabel = add(T.Para(content, "sub", "muted", WIDTH))
+    widgets.fareLabel:SetPara("Portal fare for the entire team (0 = free)")
+    widgets.fare = add(T.Field(content, WIDTH, 34, { max = 16,
+        get = function() return P.Fare() == 0 and "0" or W.Money(P.Fare()) end,
+        onCommit = function(text) act(P.SetFare, W.ParseMoney(text)) end }))
+    widgets.saveFare = button("Save portal fare", function() act(P.SetFare, W.ParseMoney(widgets.fare:Text())) end)
     widgets.advertise = button("Offer team portals", function() act(P.SetAdvertising, not P.Advertising()) end)
+    widgets.earnings = add(T.Para(content, "sub", "muted", WIDTH))
     widgets.cityRow = add(CreateFrame("Frame", nil, content))
     widgets.cityRow:SetSize(WIDTH, BUTTON_H)
     widgets.cities = {}
@@ -113,6 +150,7 @@ local function build(frame)
     widgets.refresh = button("Find mages", function() act(P.Discover) end)
     widgets.heading = add(T.Para(content, "body", "white", WIDTH, "medium"), 12)
     widgets.status = add(T.Para(content, "sub", "white", WIDTH))
+    widgets.quote = add(T.Para(content, "body", "white", WIDTH, "medium"))
     widgets.rows = {}
     for i = 1, 3 do
         local row
@@ -131,6 +169,17 @@ local function build(frame)
     widgets.accept = button("Accept team booking", function() act(P.Accept) end)
     widgets.arrival = button("I reached the team's inn", function() act(P.AtInn) end)
     widgets.complete = button("Everyone has travelled", function() act(P.ConfirmTeam) end)
+    widgets.payment = add(T.Para(content, "body", "white", WIDTH))
+    widgets.tip = button("Tip: 0% (change)", function()
+        local stops = UI.TIP_STOPS or { 0, 10, 20 }
+        local pct = UI.TipPct and UI.TipPct() or 0
+        for i, value in ipairs(stops) do
+            if value == pct then UI.SetTipPct(stops[i % #stops + 1]); break end
+        end
+        draw()
+    end)
+    widgets.trade = button("Open trade", function() act(P.OpenTrade) end)
+    widgets.markPaid = button("Mark paid manually", function() act(P.MarkPaid) end)
     widgets.cancel = button("Cancel booking", function() act(P.Cancel) end)
     body:HookScript("OnShow", function() if not P.Booking() then P.Discover() end; draw() end)
     draw()

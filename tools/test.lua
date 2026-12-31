@@ -191,16 +191,16 @@ do
 	ok("both: rider asks on both", on(3) == 1 and on(4) == 1)
 	say("X")
 	ok("both: closing is told on both", on(3) == 1 and on(4) == 1)
-	say("TP", "p1", "list", "H", 7, "")
+	say("TP", "p2", "list", "H", 7, "", 5000)
 	ok("team portals: Mage listing uses Wyft's channel only", on(3) == 1 and on(4) == 0)
 	clock = clock + 61 sent = {}
-	W.SendChannel("TP", "p1", "ask", "H", 0, "")
-	W.SendChannel("TP", "p1", "list", "H", 7, "")
+	W.SendChannel("TP", "p2", "ask", "H", 0, "")
+	W.SendChannel("TP", "p2", "list", "H", 7, "", 5000)
 	for _ = 1, 5 do clock = clock + 2 W.FlushQueue() end
 	ok("team portals: discovery and listing have separate outbox slots", on(3) == 2 and on(4) == 0)
 	local ownNetwork = W.OnNetwork
 	W.OnNetwork = function() return false end
-	local queued = say("TP", "p1", "list", "H", 7, "")
+	local queued = say("TP", "p2", "list", "H", 7, "", 5000)
 	ok("team portals: no fallback to Wuber's channel", not queued and #sent == 0)
 	W.OnNetwork = ownNetwork
 	clock = clock + 61 sent = {}

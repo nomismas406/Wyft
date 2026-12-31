@@ -27,7 +27,10 @@ function P.IsMage() return state.mage end
 function P.Booking() return state.booking end
 function P.Status() return state.status end
 function P.Advertising() return false end
-function P.Providers() return providerList end
+function P.Providers() for _,p in ipairs(providerList) do p.price=5000 end; return providerList end
+function P.Fare() return 5000 end
+function P.Stats() return {earnings=1000,tips=0,teams=1} end
+function P.Due(b) return math.max(0,(b.price or 0)-(b.paid or 0)) end
 function P.Discover() return true end
 local T = {}
 function T.Try(r, method, ...) if r[method] then return r[method](r,...) end end
@@ -51,6 +54,7 @@ function T.Para(parent, _, _, width)
     function r:SetPara(s) self.text = s; self.paraH = math.ceil(math.max(1,#s)/35)*18; self.height = self.paraH end
     return r
 end
+function T.Field(parent,w,h,opts) local r=region(parent);r:SetSize(w,h);function r:Sync() self.text=opts.get() end;function r:Text() return self.text end;return r end
 function T.Scroll(parent)
     local s = region(parent)
     s.content = region(s)
@@ -63,6 +67,7 @@ function W.Module() return {} end
 function W.OnLogin(fn) fn() end
 function W.Listen(_,fn) redraw=fn end
 function W.Now() return 100 end
+function W.Money(n) return tostring(n or 0) .. " copper" end
 function W.Safe(_,fn) fn() end
 assert(loadfile("Theme/Stack.lua"))("Wyft",W)
 assert(loadfile("Portals/Panel.lua"))("Wyft",W)
@@ -96,10 +101,12 @@ local cityRow
 for _,r in ipairs(content.children) do if #r.children==3 then cityRow=r end end
 assert(cityRow and cityRow.children[1].width==104 and cityRow.children[2].point[2]==112 and cityRow.children[3].point[2]==224)
 state.mage=true; redraw(); verify()
-state.booking={role="team",phase="accepted",city=3,name="An unusually long mage name",addr="Mage-LongRealmName"}
+state.booking={role="team",phase="accepted",city=3,name="An unusually long mage name",addr="Mage-LongRealmName",price=5000,paid=0}
 state.status=string.rep("Wait for the mage at the inn. ",8); redraw(); verify()
 state.booking.role="mage";state.booking.phase="offered";redraw();verify()
 state.booking.phase="accepted";redraw();verify()
 state.booking.role="team";state.booking.phase="portal";redraw();verify()
+state.booking.phase="paying";redraw();verify()
+state.booking.role="mage";state.booking.paid=2500;redraw();verify()
 state.booking=nil;providerList={};redraw();verify()
 print("Portal button alignment and dynamic layout passed")
