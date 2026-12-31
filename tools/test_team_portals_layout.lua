@@ -1,0 +1,105 @@
+-- Check the actual Stack layout with mock game frames, including pills which grow unless locked.
+local function region(parent, name)
+    local r = { parent = parent, name = name, children = {}, visible = true, width = 0, height = 0 }
+    if parent then parent.children[#parent.children + 1] = r end
+    function r:SetSize(w,h) self.width,self.height = w,h end
+    function r:GetHeight() return self.height end
+    function r:GetWidth() return self.width end
+    function r:IsShown() return self.visible end
+    function r:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+    function r:Show() self.visible = true end
+    function r:Hide() self.visible = false end
+    function r:ClearAllPoints() self.point = nil end
+    function r:SetPoint(point, _, _, x, y) self.point = {point,x,y} end
+    function r:SetScript(_, fn) self.handler = fn end
+    function r:HookScript(_, fn) self.hook = fn end
+    function r:SetText(text) self.text = text end
+    function r:SetStyle() end
+    return r
+end
+CreateFrame = function(_, _, parent) return region(parent) end
+local providerList = {{key="mage1",name="A mage with a very long name"},{key="mage2",name="Second mage"},{key="mage3",name="Third mage"},{key="mage4",name="Fourth mage"}}
+local state = { mage=false, booking=nil, status="Choose a city and an available mage." }
+local P = {}
+function P.Available() return true end
+function P.Cities() return {{name="Orgrimmar"},{name="Undercity"},{name="Thunder Bluff"}} end
+function P.IsMage() return state.mage end
+function P.Booking() return state.booking end
+function P.Status() return state.status end
+function P.Advertising() return false end
+function P.Providers() return providerList end
+function P.Discover() return true end
+local T = {}
+function T.Try(r, method, ...) if r[method] then return r[method](r,...) end end
+function T.DrawnSize() return 14 end
+function T.Spacing() return 2 end
+function T.Pill(parent,text,_,width,height)
+    local b = region(parent,text)
+    b:SetSize(width,height)
+    b.label = region(b)
+    function b:SetLabel(s)
+        self.text = s
+        if not self.fixed then self.width = math.max(self.width, #s * 11 + 38) end
+    end
+    b:SetLabel(text)
+    return b
+end
+function T.Box(_, b, opts) b.fixed = opts.grow == false and opts.min == opts.max end
+function T.Para(parent, _, _, width)
+    local r = region(parent)
+    r.width = width
+    function r:SetPara(s) self.text = s; self.paraH = math.ceil(math.max(1,#s)/35)*18; self.height = self.paraH end
+    return r
+end
+function T.Scroll(parent)
+    local s = region(parent)
+    s.content = region(s)
+    function s:SetContentHeight(h) self.content.height = h end
+    return s
+end
+local builder, redraw
+local W = { TeamPortals=P, Theme=T, UI={ AddTab=function(_,fn) builder=fn end } }
+function W.Module() return {} end
+function W.OnLogin(fn) fn() end
+function W.Listen(_,fn) redraw=fn end
+function W.Now() return 100 end
+function W.Safe(_,fn) fn() end
+assert(loadfile("Theme/Stack.lua"))("Wyft",W)
+assert(loadfile("Portals/Panel.lua"))("Wyft",W)
+local body=region(nil)
+body:SetSize(360,544)
+builder(body)
+local content=body.children[1].content
+local function verify()
+    local bottom=0
+    for _,r in ipairs(content.children) do
+        if r:IsShown() then
+            assert(r.point and r.point[1]=="TOPLEFT")
+            local x,y=r.point[2],-r.point[3]
+            assert(x==16 and r.width<=328 and y>=bottom, r.text or r.name or "row overlap")
+            bottom=y+r.height
+            for _,child in ipairs(r.children) do
+                if child:IsShown() and child.fixed then
+                    assert(child.width==104 or child.width==160)
+                    assert(child.point, "missing row alignment")
+                    local left=child.point[1]=="TOPRIGHT" and r.width-child.width+child.point[2] or child.point[2]
+                    assert(left>=0 and left+child.width<=r.width)
+                end
+            end
+        end
+    end
+    assert(content.height>=bottom+12)
+end
+verify()
+-- Every city cell carries its long label without altering the grid width.
+local cityRow
+for _,r in ipairs(content.children) do if #r.children==3 then cityRow=r end end
+assert(cityRow and cityRow.children[1].width==104 and cityRow.children[2].point[2]==112 and cityRow.children[3].point[2]==224)
+state.mage=true; redraw(); verify()
+state.booking={role="team",phase="accepted",city=3,name="An unusually long mage name",addr="Mage-LongRealmName"}
+state.status=string.rep("Wait for the mage at the inn. ",8); redraw(); verify()
+state.booking.role="mage";state.booking.phase="offered";redraw();verify()
+state.booking.phase="accepted";redraw();verify()
+state.booking.role="team";state.booking.phase="portal";redraw();verify()
+state.booking=nil;providerList={};redraw();verify()
+print("Portal button alignment and dynamic layout passed")

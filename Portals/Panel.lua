@@ -1,0 +1,145 @@
+-- The Team Portals tab: explicit booking, arrival and completion controls.
+local _, W = ...
+local P = W.TeamPortals
+local UI, T = W.UI, W.Theme
+local Mod = W.Module("Portals.Panel", { "Portals.Service", "UI.Window", "Theme.Stack" })
+local body, scroll, stack, selected, page = nil, nil, nil, 1, 1
+local widgets = {}
+local errorText, errorUntil
+local WIDTH, GAP, BUTTON_H = 328, 8, 38
+local CITY_WIDTH = (WIDTH - 2 * GAP) / 3
+local PAGE_WIDTH = (WIDTH - GAP) / 2
+local draw
+
+local function act(fn, ...)
+    errorText, errorUntil = nil, nil
+    local ok, reason = fn(...)
+    if not ok and reason then
+        errorText, errorUntil = reason, W.Now() + 8
+        W.Print(reason)
+    end
+    draw()
+end
+
+local function makeButton(parent, text, width, handler)
+    local b = T.Pill(parent, text, "dark", width, BUTTON_H)
+    -- Pill labels normally grow to fit. A fixed grid must wrap the label inside its own cell.
+    b:SetSize(width, BUTTON_H)
+    b.label:ClearAllPoints()
+    b.label:SetPoint("LEFT", b, "LEFT", 8, 0)
+    b.label:SetPoint("RIGHT", b, "RIGHT", -8, 0)
+    T.Box(b.label, b, { min = width, max = width, pad = 16, lines = 2, grow = false })
+    b:SetScript("OnClick", function() W.Safe("team portal", handler) end)
+    return b
+end
+
+local function show(region, visible)
+    if visible then region:Show() else region:Hide() end
+end
+
+draw = function()
+    if not body or not body:IsVisible() then return end
+    local b = P.Booking()
+    local cities = P.Cities()
+    local message = P.Status()
+    if not b and #message > 75 then message = P.Advertising() and "Offering team portals." or "Select a mage to request a portal." end
+    local showingError = errorText and W.Now() < errorUntil
+    if showingError then message = errorText end
+    widgets.status:SetPara(message)
+    widgets.advertise:SetLabel(P.Advertising() and "Stop offering portals" or "Offer team portals")
+    show(widgets.advertise, P.IsMage() and not b)
+    show(widgets.refresh, not b)
+    show(widgets.cityRow, not b and #cities > 0)
+    for i, cityButton in ipairs(widgets.cities) do
+        local city = cities[i]
+        show(cityButton, city ~= nil)
+        if city then
+            cityButton:SetLabel(city.name)
+            cityButton:SetStyle(i == selected and "primary" or "dark")
+        end
+    end
+    local list = not b and not showingError and P.Providers(selected) or {}
+    local maxPage = math.max(1, math.ceil(#list / 3))
+    page = math.min(page, maxPage)
+    widgets.heading:SetPara(b and (cities[b.city].name .. " — " .. b.name) or (cities[selected] and "Available mages for " .. cities[selected].name or "Choose a faction city"))
+    for i, row in ipairs(widgets.rows) do
+        local provider = list[(page - 1) * 3 + i]
+        row.key = provider and provider.key or nil
+        show(row, provider ~= nil)
+        if provider then row:SetLabel("Book " .. provider.name) end
+    end
+    show(widgets.pageRow, not b and maxPage > 1)
+    show(widgets.previous, page > 1)
+    show(widgets.next, page < maxPage)
+    show(widgets.empty, not b and not showingError and #list == 0)
+    show(widgets.accept, b and b.role == "mage" and b.phase == "offered")
+    show(widgets.arrival, b and b.role == "mage" and b.phase == "accepted")
+    show(widgets.complete, b and b.role == "team" and b.phase == "portal")
+    show(widgets.cancel, b ~= nil)
+    show(widgets.invite, b and b.role == "team" and b.phase == "accepted")
+    if b and b.role == "team" and b.phase == "accepted" then
+        widgets.invite:SetPara("Invite manually: /invite " .. b.addr .. "\nStay at the inn until the mage arrives.")
+    end
+    scroll:SetContentHeight(stack:Layout() + 12)
+end
+
+local function build(frame)
+    body = frame
+    scroll = T.Scroll(body)
+    scroll:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -60)
+    scroll:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    local content = scroll.content
+    stack = T.Stack(content, { x = 16, top = 8 })
+    local function add(region, gap)
+        return stack:Add(region, { gap = gap or GAP })
+    end
+    local function button(text, handler)
+        return add(makeButton(content, text, WIDTH, handler))
+    end
+    local title = add(T.Para(content, "title", "white", WIDTH, "bold"))
+    title:SetPara("Team portals")
+    local intro = add(T.Para(content, "sub", "muted", WIDTH))
+    intro:SetPara("Gather at an inn, book a mage with Liminal Passage, then take a faction-city portal together.")
+    widgets.advertise = button("Offer team portals", function() act(P.SetAdvertising, not P.Advertising()) end)
+    widgets.cityRow = add(CreateFrame("Frame", nil, content))
+    widgets.cityRow:SetSize(WIDTH, BUTTON_H)
+    widgets.cities = {}
+    for i = 1, 3 do
+        local index = i
+        local city = makeButton(widgets.cityRow, "", CITY_WIDTH, function() selected, page = index, 1; draw() end)
+        city:SetPoint("TOPLEFT", widgets.cityRow, "TOPLEFT", (i - 1) * (CITY_WIDTH + GAP), 0)
+        widgets.cities[i] = city
+    end
+    widgets.refresh = button("Find mages", function() act(P.Discover) end)
+    widgets.heading = add(T.Para(content, "body", "white", WIDTH, "medium"), 12)
+    widgets.status = add(T.Para(content, "sub", "white", WIDTH))
+    widgets.rows = {}
+    for i = 1, 3 do
+        local row
+        row = button("Book mage", function() if row.key then act(P.Request, row.key, selected) end end)
+        widgets.rows[i] = row
+    end
+    widgets.empty = add(T.Para(content, "sub", "muted", WIDTH))
+    widgets.empty:SetPara("No mages listed. Ask a mage with this Wyft update to offer team portals.")
+    widgets.pageRow = add(CreateFrame("Frame", nil, content))
+    widgets.pageRow:SetSize(WIDTH, BUTTON_H)
+    widgets.previous = makeButton(widgets.pageRow, "Previous", PAGE_WIDTH, function() page = page - 1; draw() end)
+    widgets.previous:SetPoint("TOPLEFT", widgets.pageRow, "TOPLEFT", 0, 0)
+    widgets.next = makeButton(widgets.pageRow, "Next", PAGE_WIDTH, function() page = page + 1; draw() end)
+    widgets.next:SetPoint("TOPRIGHT", widgets.pageRow, "TOPRIGHT", 0, 0)
+    widgets.invite = add(T.Para(content, "sub", "white", WIDTH))
+    widgets.accept = button("Accept team booking", function() act(P.Accept) end)
+    widgets.arrival = button("I reached the team's inn", function() act(P.AtInn) end)
+    widgets.complete = button("Everyone has travelled", function() act(P.ConfirmTeam) end)
+    widgets.cancel = button("Cancel booking", function() act(P.Cancel) end)
+    body:HookScript("OnShow", function() if not P.Booking() then P.Discover() end; draw() end)
+    draw()
+end
+
+function Mod.Open()
+    if not P.Available() then W.Print("Team portals are unavailable in this build."); return end
+    UI.Toggle(true)
+    UI.SelectTab("Portals")
+end
+W.OnLogin(function() if P.Available() then UI.AddTab("Portals", build) end end)
+W.Listen("TEAM_PORTALS", draw)
