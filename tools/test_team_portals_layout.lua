@@ -29,7 +29,7 @@ function P.Status() return state.status end
 function P.Advertising() return false end
 function P.Providers() for _,p in ipairs(providerList) do p.price=5000 end; return providerList end
 function P.Fare() return 5000 end
-function P.Readiness() return {mask=1,runes=2,scrolls=1,scrollReady=true,cities={{name="Orgrimmar",known=true,ready=true},{name="Undercity",known=false,ready=false},{name="Thunder Bluff",known=nil,ready=false}}} end
+function P.Readiness() return {mask=1,runes=state.economy and 0 or 2,reagentEconomy=state.economy,reagentReady=true,scrolls=1,scrollReady=true,cities={{name="Orgrimmar",known=true,ready=true},{name="Undercity",known=false,ready=false},{name="Thunder Bluff",known=nil,ready=false}}} end
 function P.Stats() return {earnings=1000,tips=0,teams=1} end
 function P.Due(b) return math.max(0,(b.price or 0)-(b.paid or 0)) end
 function P.Discover() return true end
@@ -106,6 +106,10 @@ local cityRow
 for _,r in ipairs(content.children) do if #r.children==3 then cityRow=r end end
 assert(cityRow and cityRow.children[1].width==104 and cityRow.children[2].point[2]==112 and cityRow.children[3].point[2]==224)
 state.mage=true; redraw(); verify()
+state.economy=true; redraw(); verify()
+local visibleEconomy=false
+for _,r in ipairs(content.children) do if r:IsShown() and r.text and r.text:find("not required: Reagent Economy",1,true) then visibleEconomy=true end end
+assert(visibleEconomy)
 state.booking={role="team",phase="accepted",city=3,name="An unusually long mage name",addr="Mage-LongRealmName",price=5000,paid=0}
 state.status=string.rep("Wait for the mage at the inn. ",8); redraw(); verify()
 state.booking.role="mage";state.booking.phase="offered";redraw();verify()

@@ -53,7 +53,9 @@ draw = function()
     if showReadiness then
         readiness = P.Readiness()
         local function count(value) return value == nil and "unknown" or tostring(value) end
-        local lines = { "Runes of Portals: " .. count(readiness.runes),
+        local runeNote = readiness.reagentEconomy == true and " (not required: Reagent Economy)"
+            or (readiness.reagentEconomy == nil and " (Legacy status unknown)" or "")
+        local lines = { "Runes of Portals: " .. count(readiness.runes) .. runeNote,
             "Liminal Passage scrolls: " .. count(readiness.scrolls) .. (readiness.scrollReady and " (ready)" or " (not ready)") }
         for _, city in ipairs(readiness.cities) do
             local state = city.known == true and ((not b and city.ready) and "Ready to offer" or "Learned")
@@ -61,7 +63,7 @@ draw = function()
             lines[#lines + 1] = city.name .. " — " .. state
         end
         if b then
-            if not readiness.runes or readiness.runes < 1 then lines[#lines + 1] = "Missing a Rune of Portals for the booked portal." end
+            if not readiness.reagentReady then lines[#lines + 1] = "Portal needs a rune or Reagent Economy." end
         elseif readiness.reason then lines[#lines + 1] = readiness.reason end
         widgets.readiness:SetPara(table.concat(lines, "\n"))
     end

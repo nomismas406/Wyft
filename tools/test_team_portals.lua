@@ -156,4 +156,29 @@ mage.env.IsPlayerSpell=function() return false end; mage.env.IsSpellKnown=functi
 mage.events.SPELLS_CHANGED(); deliver(); assert(#T.Providers(2)==0 and #T.Providers(3)==1)
 mage.env.IsSpellKnown=nil; mage.env.IsPlayerSpell=function() return nil end
 mage.events.SPELLS_CHANGED(); deliver(); assert(#T.Providers(3)==0 and M.Readiness().cities[3].known==nil)
-print("Team portal booking tests passed for all six faction cities, free fares, locked prices, partial payments, tips, cancellation and timeouts")
+-- Reagent Economy is on the Legacy tree, not the class spellbook. Only an active rank waives the rune.
+clients,outbox={},{}
+team,T=mock("team","A",false); mage,M=mock("mage","A",true)
+mage.rune=0; mage.onlySpell=10059
+local activeRank, stagedRank, configReady = 0, 1, true
+mage.env.C_Traits={
+    GetConfigIDByTreeID=function(tree) assert(tree==1189); if configReady then return 123 end end,
+    GetNodeInfo=function(config,node) assert(config==123 and node==110309); return {ID=node,activeRank=activeRank,ranksPurchased=stagedRank} end,
+}
+assert(M.Readiness().reagentEconomy==false and not M.Readiness().reagentReady)
+assert(not M.SetAdvertising(true)) -- a staged purchase is not active
+activeRank=1
+assert(M.Readiness().reagentEconomy and M.Readiness().reagentReady and M.Readiness().runes==0)
+assert(M.SetAdvertising(true));deliver();assert(#T.Providers(1)==1 and #T.Providers(2)==0)
+activeRank=0;mage.events.TRAIT_CONFIG_UPDATED();deliver();assert(#T.Providers(1)==0)
+activeRank=1;mage.events.TRAIT_CONFIG_UPDATED();deliver();assert(#T.Providers(1)==1)
+mage.ready=false;M.Tick();deliver();assert(#T.Providers(1)==0) -- perk does not replace the travel scroll
+mage.ready=true;M.Tick();deliver();assert(#T.Providers(1)==1)
+configReady=false;M.Tick();deliver();assert(#T.Providers(1)==0 and M.Readiness().reagentEconomy==nil)
+mage.rune=1;mage.events.BAG_UPDATE_DELAYED();deliver();assert(#T.Providers(1)==1) -- ordinary rune works without loaded traits
+configReady=true;mage.rune=0;mage.events.TRAIT_CONFIG_UPDATED();deliver();assert(#T.Providers(1)==1)
+assert(T.Request("mage",1));deliver();assert(M.Accept());deliver()
+mage.group,mage.member,mage.resting,mage.ready=4,true,true,false
+activeRank=0;assert(not M.AtInn()) -- perk removed while travelling, no rune remaining
+activeRank=1;assert(M.AtInn());deliver();assert(T.Booking().phase=="arrived")
+print("Team portal booking tests passed for all six faction cities, Reagent Economy, free fares, locked prices, partial payments, tips, cancellation and timeouts")

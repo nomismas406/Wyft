@@ -18,6 +18,8 @@ local lastRequest, lastAsk, lastReply = -120, -120, -120
 local nextBeaconAttempt, lastAttemptMask, advertisedPrice = 0, 0, nil
 local DEFAULT_FARE, MAX_FARE = 5000, 99999999
 local PORTAL_RUNE, LIMINAL_SCROLL = 17032, 213548
+-- Forever Legacy tree 1189, Reagent Economy node 110309 (spell 1225503).
+local REAGENT_TREE, REAGENT_NODE = 1189, 110309
 local PAYMENT_TTL = 600
 local PROTOCOL = "p2"
 local status = "Choose a city and an available mage."
@@ -108,6 +110,32 @@ local function knownPortal(spell)
     if read then return false end
     return nil
 end
+-- The Legacy tree is separate from class talents. Read the active rank, not
+-- staged purchases or PvP preparation buffs, and do not infer it from the player's level.
+local function reagentEconomy()
+    local traits = W.Plain(rawget(_G, "C_Traits"))
+    if type(traits) ~= "table" then return nil end
+    local getConfig, getNode = W.Plain(traits.GetConfigIDByTreeID), W.Plain(traits.GetNodeInfo)
+    if type(getConfig) ~= "function" or type(getNode) ~= "function" then return nil end
+    local ok, config = pcall(getConfig, REAGENT_TREE)
+    config = ok and W.Num(config) or nil
+    if not config or config <= 0 then return nil end
+    local read, node = pcall(getNode, config, REAGENT_NODE)
+    node = read and W.Plain(node) or nil
+    if type(node) ~= "table" or W.Num(node.ID) ~= REAGENT_NODE then return nil end
+    local rank = W.Num(node.activeRank)
+    if rank ~= nil then return rank > 0 end
+    return nil
+end
+local function portalReagent()
+    local runes, economy = countItem(PORTAL_RUNE), reagentEconomy()
+    return runes, economy, economy == true or (runes ~= nil and runes > 0)
+end
+local function reagentReason(runes, economy)
+    if economy == nil then return "Reagent Economy status unavailable. Wait for Legacy data or carry a Rune of Portals." end
+    if runes == nil then return "Rune of Portals count unavailable; check your bags." end
+    return "You need a Rune of Portals or the Reagent Economy Legacy perk."
+end
 local function otherJob()
     local ride = W.ride
     if ride and not W.RIDE_ENDED[ride.state] then return true end
@@ -121,9 +149,10 @@ local function otherJob()
 end
 -- Readiness is also used by the UI, so the listing and its explanation cannot disagree.
 function P.Readiness()
-    local out = { cities = {}, mask = 0, knownMask = 0, runes = nil, scrolls = nil, scrollReady = false }
+    local out = { cities = {}, mask = 0, knownMask = 0, runes = nil, reagentEconomy = nil, reagentReady = false, scrolls = nil, scrollReady = false }
     if not P.IsMage() then return out end
-    out.runes, out.scrolls = countItem(PORTAL_RUNE), countItem(LIMINAL_SCROLL)
+    out.runes, out.reagentEconomy, out.reagentReady = portalReagent()
+    out.scrolls = countItem(LIMINAL_SCROLL)
     out.scrollReady = W.Eats.HasScrollReady() == true
     local spellbookReadable = false
     for i, city in ipairs(P.Cities()) do
@@ -135,8 +164,7 @@ function P.Readiness()
     end
     if not spellbookReadable then out.reason = "Portal spellbook unavailable; wait for your spells to load."
     elseif out.knownMask == 0 then out.reason = "Learn at least one faction-city portal spell."
-    elseif out.runes == nil then out.reason = "Rune of Portals count unavailable; check your bags."
-    elseif out.runes < 1 then out.reason = "Buy a Rune of Portals before offering a portal."
+    elseif not out.reagentReady then out.reason = reagentReason(out.runes, out.reagentEconomy)
     elseif not out.scrollReady then out.reason = "You need a ready Scroll of Liminal Passage."
     elseif W.InCombat() then out.reason = "Finish combat first."
     elseif W.InGroup() then out.reason = "Leave your current group before offering portals."
@@ -156,8 +184,8 @@ local function readyMask() return P.Readiness().mask end
 local function portalRequirements(city)
     local destination = P.Cities()[city]
     if not destination or knownPortal(destination.spell) ~= true then return false, "The requested portal spell is not currently confirmed as learned." end
-    local runes = countItem(PORTAL_RUNE)
-    if not runes or runes < 1 then return false, "You need a Rune of Portals in your bags to open this portal." end
+    local runes, economy, ready = portalReagent()
+    if not ready then return false, reagentReason(runes, economy) end
     return true
 end
 local function beacon(mask)
@@ -502,4 +530,5 @@ local function readinessChanged()
 end
 W.On("BAG_UPDATE_DELAYED", readinessChanged)
 W.On("SPELLS_CHANGED", readinessChanged)
+W.On("TRAIT_CONFIG_UPDATED", readinessChanged)
 W.OnLogin(function() if P.Available() then W.Every(5, P.Tick) end end)
